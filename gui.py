@@ -24,20 +24,16 @@ from database import DatabaseManager
 from dataset_generator import SyntheticFaceGenerator
 
 
-class WorkerSignals(QObject):
+class RecognitionWorker(QThread):
     finished = pyqtSignal(object)
     error = pyqtSignal(str)
-    progress = pyqtSignal(int, str)
-
-
-class RecognitionWorker(QThread):
+    
     def __init__(self, model: ResNet50Model, image: np.ndarray,
                  color_extractor: ColorFeatureExtractor):
         super().__init__()
         self.model = model
         self.image = image
         self.color_extractor = color_extractor
-        self.signals = WorkerSignals()
     
     def run(self):
         try:
@@ -51,48 +47,51 @@ class RecognitionWorker(QThread):
                 'texture_features': texture_features
             }
             
-            self.signals.finished.emit(result)
+            self.finished.emit(result)
         except Exception as e:
-            self.signals.error.emit(str(e))
+            self.error.emit(str(e))
 
 
 class TrainingWorker(QThread):
+    finished = pyqtSignal(object)
+    error = pyqtSignal(str)
+    progress = pyqtSignal(int, str)
+    
     def __init__(self, num_epochs: int):
         super().__init__()
         self.num_epochs = num_epochs
-        self.signals = WorkerSignals()
     
     def run(self):
         try:
             from train import train_model, evaluate_model
             from dataset_generator import generate_default_dataset
             
-            self.signals.progress.emit(5, "生成模拟数据集...")
+            self.progress.emit(5, "生成模拟数据集...")
             generate_default_dataset(50)
             
             def callback(epoch, total, train_loss, train_acc, val_loss, val_acc):
                 progress = 10 + int((epoch + 1) / total * 80)
                 msg = f"训练中 Epoch {epoch+1}/{total} - 准确率: {train_acc:.4f}"
-                self.signals.progress.emit(progress, msg)
+                self.progress.emit(progress, msg)
             
-            self.signals.progress.emit(10, "开始训练...")
+            self.progress.emit(10, "开始训练...")
             model, history = train_model(
                 num_epochs=self.num_epochs,
                 freeze_epochs=3,
                 callback=callback
             )
             
-            self.signals.progress.emit(90, "评估模型...")
+            self.progress.emit(90, "评估模型...")
             eval_result = evaluate_model(model)
             
-            self.signals.progress.emit(100, "训练完成！")
-            self.signals.finished.emit({
+            self.progress.emit(100, "训练完成！")
+            self.finished.emit({
                 'history': history,
                 'eval_result': eval_result
             })
             
         except Exception as e:
-            self.signals.error.emit(str(e))
+            self.error.emit(str(e))
 
 
 class FaceRecognitionApp(QMainWindow):
@@ -734,8 +733,8 @@ class FaceRecognitionApp(QMainWindow):
         self.recognition_worker = RecognitionWorker(
             self.model, self.current_image, self.color_extractor
         )
-        self.recognition_worker.signals.finished.connect(self._on_recognition_finished)
-        self.recognition_worker.signals.error.connect(self._on_recognition_error)
+        self.recognition_worker.finished.connect(self._on_recognition_finished)
+        self.recognition_worker.error.connect(self._on_recognition_error)
         self.recognition_worker.start()
     
     def _on_recognition_finished(self, result: Dict):
@@ -1139,9 +1138,9 @@ ID: {record['id']}
         num_epochs = self.epoch_spin.value()
         
         self.training_worker = TrainingWorker(num_epochs)
-        self.training_worker.signals.progress.connect(self._on_training_progress)
-        self.training_worker.signals.finished.connect(self._on_training_finished)
-        self.training_worker.signals.error.connect(self._on_training_error)
+        self.training_worker.progress.connect(self._on_training_progress)
+        self.training_worker.finished.connect(self._on_training_finished)
+        self.training_worker.error.connect(self._on_training_error)
         self.training_worker.start()
     
     def _stop_training(self):
